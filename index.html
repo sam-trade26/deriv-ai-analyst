@@ -89,15 +89,31 @@ function setSymbols(list){
  const chosen=rows.length?rows:symbolsFallback;
  chosen.forEach(([v,n])=>{let o=document.createElement('option');o.value=v;o.textContent=n;sel.appendChild(o)});
  if([...sel.options].some(o=>o.value===old))sel.value=old;
+ currentSymbol=sel.value;
+ if(ws&&ws.readyState===1)loadHistory();
 }
 function connect(){
  if(ws)ws.close();status(false,'Connexion…');ws=new WebSocket(endpoint);
- ws.onopen=()=>{status(true,'Connecté');send({active_symbols:'brief',req_id:1});loadHistory()};
+ ws.onopen=()=>{status(true,'Connecté');send({active_symbols:'brief',req_id:1})};
  ws.onmessage=e=>{
   let d;try{d=JSON.parse(e.data)}catch{return}
   if(d.error){status(false,d.error.message||'Erreur API');$('analysis').textContent=d.error.message||'Erreur API';return}
   if(d.msg_type==='active_symbols')setSymbols(d.active_symbols);
-  if(d.msg_type==='history'&&d.candles){candles1m=d.candles.map(c=>({time:Number(c.epoch),open:Number(c.open),high:Number(c.high),low:Number(c.low),close:Number(c.close)}));render()}
+  // Deriv renvoie les chandeliers avec msg_type='candles' (et non 'history').
+  if(d.msg_type==='candles'&&Array.isArray(d.candles)){
+   candles1m=d.candles.map(c=>({time:Number(c.epoch),open:Number(c.open),high:Number(c.high),low:Number(c.low),close:Number(c.close)}))
+    .filter(c=>Number.isFinite(c.time)&&Number.isFinite(c.open)&&Number.isFinite(c.high)&&Number.isFinite(c.low)&&Number.isFinite(c.close))
+    .sort((a,b)=>a.time-b.time);
+   render();
+  }
+  if(d.msg_type==='ohlc'&&d.ohlc){
+   const c=d.ohlc, candle={time:Number(c.open_time),open:Number(c.open),high:Number(c.high),low:Number(c.low),close:Number(c.close)};
+   if([candle.time,candle.open,candle.high,candle.low,candle.close].every(Number.isFinite)){
+    const i=candles1m.findIndex(x=>x.time===candle.time);
+    if(i>=0)candles1m[i]=candle;else candles1m.push(candle);
+    candles1m.sort((a,b)=>a.time-b.time);render();
+   }
+  }
   if(d.msg_type==='tick'&&d.tick){onTick(Number(d.tick.epoch),Number(d.tick.quote))}
  };
  ws.onclose=()=>status(false,'Déconnecté');ws.onerror=()=>status(false,'Erreur de connexion');
@@ -143,7 +159,7 @@ function analyze(data){
 }
 function render(){
  if(!candles1m.length)return;
- const data=aggregate(selectedTf);if(series)series.setData(data);
+ const data=aggregate(selectedTf);if(series){series.setData(data);if(data.length)chart.timeScale().fitContent();}
  const a=analyze(data);
  $('structure').textContent=a.structure;$('sHigh').textContent=a.high??'—';$('sLow').textContent=a.low??'—';$('breakout').textContent=a.br;
  $('analysis').textContent='Biais '+a.bias+'. '+a.note;
