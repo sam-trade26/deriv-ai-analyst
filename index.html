@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b1220">
+<title>Deriv AI Analyst — Prototype</title>
+<script src="https://unpkg.com/lightweight-charts@5.0.8/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#121d2e;--line:#26364d;--muted:#9aabc1;--green:#28c78a;--red:#ff647c;--blue:#6aa9ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#edf4ff;font:14px system-ui,-apple-system,Segoe UI,sans-serif}
+header{padding:16px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1{font-size:18px;margin:0}small,.muted{color:var(--muted)}main{max-width:1100px;margin:auto;padding:14px;display:grid;gap:12px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:13px}
+.controls{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+select,button{background:#1a2940;color:#fff;border:1px solid #344966;border-radius:9px;padding:11px;font:inherit;min-width:0}
+button{cursor:pointer}button.primary{background:#176b51;border-color:#238e6b}
+.status{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--muted)}.dot{width:8px;height:8px;border-radius:50%;background:#e0a43a}.dot.on{background:var(--green)}
+#chart{height:340px;width:100%}.tfrow{display:flex;gap:6px;overflow:auto;margin:10px 0}.tfrow button{padding:8px 12px;white-space:nowrap}.tfrow button.active{border-color:var(--blue);background:#203b5c}
+.cards{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.metric{background:#0d1726;border-radius:10px;padding:10px}.metric b{display:block;margin-top:5px}
+.signal{border-left:3px solid var(--blue);padding:9px 11px;background:#0d1726;border-radius:8px;margin-top:8px}.signal.buy{border-color:var(--green)}.signal.sell{border-color:var(--red)}
+.actions{display:flex;gap:8px;flex-wrap:wrap}.actions button{flex:1}
+footer{padding:0 14px 22px;max-width:1100px;margin:auto;color:var(--muted);font-size:12px;line-height:1.5}
+@media(min-width:760px){.controls{grid-template-columns:2fr 1fr 1fr 1fr}.cards{grid-template-columns:repeat(4,1fr)}#chart{height:470px}}
+</style></head>
+<body>
+<header><div><h1>DERIV AI ANALYST</h1><small>Price Action · SMC · Multi-timeframe</small></div><div class="status"><span id="dot" class="dot"></span><span id="status">Déconnecté</span></div></header>
+<main>
+<section class="panel">
+ <div class="controls">
+  <select id="symbol"><option value="R_100">Volatility 100</option></select>
+  <select id="timeframe"><option value="60">M1</option><option value="300" selected>M5</option><option value="900">M15</option><option value="1800">M30</option><option value="3600">H1</option><option value="14400">H4</option></select>
+  <button id="connect" class="primary">Connecter</button>
+  <button id="refresh">Actualiser l'historique</button>
+ </div>
+ <div class="tfrow" id="quickTf">
+  <button data-tf="60">M1</button><button data-tf="300" class="active">M5</button><button data-tf="900">M15</button><button data-tf="1800">M30</button><button data-tf="3600">H1</button><button data-tf="14400">H4</button>
+ </div>
+ <div id="chart"></div>
+ <small id="priceLine">Prix : — · Dernière mise à jour : —</small>
+</section>
+<section class="panel">
+ <h3 style="margin:0 0 10px">Analyse technique automatique</h3>
+ <div class="cards">
+  <div class="metric"><small>Structure</small><b id="structure">En attente</b></div>
+  <div class="metric"><small>Dernier swing haut</small><b id="sHigh">—</b></div>
+  <div class="metric"><small>Dernier swing bas</small><b id="sLow">—</b></div>
+  <div class="metric"><small>Dernière cassure</small><b id="breakout">—</b></div>
+ </div>
+ <div id="analysis" class="signal">Connecte-toi pour charger les chandeliers et lancer l'analyse.</div>
+ <div class="actions" style="margin-top:10px">
+  <button id="analyse">Analyser maintenant</button>
+  <button id="notify">Activer les notifications</button>
+ </div>
+</section>
+<section class="panel">
+ <h3 style="margin:0 0 8px">Surveillance multi-timeframe</h3>
+ <p class="muted" style="margin:0 0 10px">L'analyse ci-dessous utilise les mêmes données M1 agrégées sur les unités supérieures. Une tendance n'est pas un signal d'entrée.</p>
+ <div id="mtf" class="cards"></div>
+</section>
+<section class="panel">
+ <h3 style="margin:0 0 8px">Journal des alertes</h3><div id="alerts" class="muted">Aucune alerte pour le moment.</div>
+</section>
+</main>
+<footer>
+Prototype éducatif en lecture seule : aucun ordre n'est envoyé à Deriv. Les signaux sont des heuristiques de structure (pivots et cassures), pas une IA prédictive ni une garantie de rentabilité. L'application doit rester ouverte pour recevoir les ticks et les alertes. Utilise d'abord un compte démo. Bibliothèque de graphiques : TradingView Lightweight Charts.
+</footer>
+<script>
+(() => {
+const $=id=>document.getElementById(id);
+const endpoint='wss://api.derivws.com/trading/v1/options/ws/public';
+const symbolsFallback=[
+ ['R_10','Volatility 10'],['R_25','Volatility 25'],['R_50','Volatility 50'],['R_75','Volatility 75'],['R_100','Volatility 100'],
+ ['1HZ10V','Volatility 10 (1s)'],['1HZ25V','Volatility 25 (1s)'],['1HZ50V','Volatility 50 (1s)'],['1HZ75V','Volatility 75 (1s)'],['1HZ100V','Volatility 100 (1s)']
+];
+const tfNames={60:'M1',300:'M5',900:'M15',1800:'M30',3600:'H1',14400:'H4'};
+let ws=null, candles1m=[], tickSub=null, currentSymbol='R_100', selectedTf=300, chart,series,lastSignal='';
+const chartEl=$('chart');
+if(window.LightweightCharts){
+ chart=LightweightCharts.createChart(chartEl,{layout:{background:{type:'solid',color:'#121d2e'},textColor:'#c9d7e8'},grid:{vertLines:{color:'#1c2b40'},horzLines:{color:'#1c2b40'}},rightPriceScale:{borderColor:'#344966'},timeScale:{borderColor:'#344966',timeVisible:true,secondsVisible:false},width:chartEl.clientWidth,height:340});
+ series=chart.addSeries(LightweightCharts.CandlestickSeries,{upColor:'#28c78a',downColor:'#ff647c',borderUpColor:'#28c78a',borderDownColor:'#ff647c',wickUpColor:'#28c78a',wickDownColor:'#ff647c'});
+ new ResizeObserver(()=>chart.applyOptions({width:chartEl.clientWidth})).observe(chartEl);
+}
+function status(ok,msg){$('dot').className='dot'+(ok?' on':'');$('status').textContent=msg}
+function send(obj){if(ws&&ws.readyState===1)ws.send(JSON.stringify(obj))}
+function logAlert(msg,type=''){const d=document.createElement('div');d.className='signal '+type;d.textContent=new Date().toLocaleTimeString()+' — '+msg;$('alerts').prepend(d);if(Notification.permission==='granted')new Notification('Deriv AI Analyst',{body:msg})}
+function setSymbols(list){
+ const sel=$('symbol'), old=sel.value;sel.innerHTML='';
+ const rows=(list||[]).map(x=>[x.underlying_symbol||x.symbol,x.underlying_symbol_name||x.display_name]).filter(x=>x[0]&&/volatility/i.test(x[1]||''));
+ const chosen=rows.length?rows:symbolsFallback;
+ chosen.forEach(([v,n])=>{let o=document.createElement('option');o.value=v;o.textContent=n;sel.appendChild(o)});
+ if([...sel.options].some(o=>o.value===old))sel.value=old;
+}
+function connect(){
+ if(ws)ws.close();status(false,'Connexion…');ws=new WebSocket(endpoint);
+ ws.onopen=()=>{status(true,'Connecté');send({active_symbols:'brief',req_id:1});loadHistory()};
+ ws.onmessage=e=>{
+  let d;try{d=JSON.parse(e.data)}catch{return}
+  if(d.error){status(false,d.error.message||'Erreur API');$('analysis').textContent=d.error.message||'Erreur API';return}
+  if(d.msg_type==='active_symbols')setSymbols(d.active_symbols);
+  if(d.msg_type==='history'&&d.candles){candles1m=d.candles.map(c=>({time:Number(c.epoch),open:Number(c.open),high:Number(c.high),low:Number(c.low),close:Number(c.close)}));render()}
+  if(d.msg_type==='tick'&&d.tick){onTick(Number(d.tick.epoch),Number(d.tick.quote))}
+ };
+ ws.onclose=()=>status(false,'Déconnecté');ws.onerror=()=>status(false,'Erreur de connexion');
+}
+function loadHistory(){
+ send({ticks_history:currentSymbol,count:1000,end:'latest',style:'candles',granularity:60,req_id:2});
+ send({ticks:currentSymbol,subscribe:1,req_id:3});
+}
+function onTick(epoch,price){
+ if(!Number.isFinite(epoch)||!Number.isFinite(price))return;
+ const t=Math.floor(epoch/60)*60,last=candles1m[candles1m.length-1];
+ if(!last||t>last.time)candles1m.push({time:t,open:price,high:price,low:price,close:price});
+ else if(t===last.time){last.high=Math.max(last.high,price);last.low=Math.min(last.low,price);last.close=price}
+ if(candles1m.length>3000)candles1m=candles1m.slice(-2500);
+ $('priceLine').textContent='Prix : '+price+' · Mise à jour : '+new Date(epoch*1000).toLocaleTimeString();
+ render();
+}
+function aggregate(sec){
+ if(sec===60)return candles1m;
+ const out=new Map();
+ candles1m.forEach(c=>{const t=Math.floor(c.time/sec)*sec;let a=out.get(t);if(!a)out.set(t,{time:t,open:c.open,high:c.high,low:c.low,close:c.close});else{a.high=Math.max(a.high,c.high);a.low=Math.min(a.low,c.low);a.close=c.close}});
+ return [...out.values()].sort((a,b)=>a.time-b.time);
+}
+function pivots(data){
+ const highs=[],lows=[],n=data.length;
+ for(let i=2;i<n-2;i++){
+  let h=true,l=true;
+  for(let j=i-2;j<=i+2;j++){if(j===i)continue;if(data[j].high>=data[i].high)h=false;if(data[j].low<=data[i].low)l=false}
+  if(h)highs.push({i,price:data[i].high});if(l)lows.push({i,price:data[i].low});
+ }
+ return {highs,lows};
+}
+function analyze(data){
+ if(data.length<30)return {bias:'Données insuffisantes',high:null,low:null,br:'—',note:'Il faut davantage de chandeliers pour analyser la structure.'};
+ const p=pivots(data),last=data[data.length-1],sh=p.highs.at(-1),sl=p.lows.at(-1);
+ let br='Aucune cassure récente',bias='Neutre';
+ if(sh&&last.close>sh.price){br='BOS haussier potentiel';bias='Haussière'}
+ else if(sl&&last.close<sl.price){br='BOS baissier potentiel';bias='Baissière'}
+ const prevHigh=p.highs.at(-2),prevLow=p.lows.at(-2);
+ let structure='Range / indéterminée';
+ if(sh&&prevHigh&&sl&&prevLow)structure=(sh.price>prevHigh.price&&sl.price>prevLow.price)?'HH / HL — haussière':(sh.price<prevHigh.price&&sl.price<prevLow.price)?'LH / LL — baissière':'Structure mixte';
+ return {bias,structure,high:sh?.price??null,low:sl?.price??null,br,note:'Lecture algorithmique des pivots confirmés. Attendre un retest ou une confirmation avant toute décision.'};
+}
+function render(){
+ if(!candles1m.length)return;
+ const data=aggregate(selectedTf);if(series)series.setData(data);
+ const a=analyze(data);
+ $('structure').textContent=a.structure;$('sHigh').textContent=a.high??'—';$('sLow').textContent=a.low??'—';$('breakout').textContent=a.br;
+ $('analysis').textContent='Biais '+a.bias+'. '+a.note;
+ $('analysis').className='signal '+(a.bias==='Haussière'?'buy':a.bias==='Baissière'?'sell':'');
+ const mtf=[60,300,900,1800,3600,14400].map(tf=>({tf,a:analyze(aggregate(tf))}));
+ $('mtf').innerHTML='';
+ mtf.forEach(x=>{let d=document.createElement('div');d.className='metric';d.innerHTML='<small>'+tfNames[x.tf]+'</small><b></b>';d.querySelector('b').textContent=x.a.bias; $('mtf').appendChild(d)});
+ const key=currentSymbol+'-'+selectedTf+'-'+a.br;
+ if(a.br.includes('BOS')&&key!==lastSignal){lastSignal=key;logAlert(currentSymbol+' · '+tfNames[selectedTf]+' · '+a.br,a.bias==='Haussière'?'buy':'sell')}
+}
+$('connect').onclick=connect;
+$('refresh').onclick=loadHistory;
+$('symbol').onchange=()=>{currentSymbol=$('symbol').value;lastSignal='';loadHistory()};
+$('timeframe').onchange=()=>{selectedTf=Number($('timeframe').value);document.querySelectorAll('#quickTf button').forEach(b=>b.classList.toggle('active',Number(b.dataset.tf)===selectedTf));render()};
+document.querySelectorAll('#quickTf button').forEach(b=>b.onclick=()=>{$('timeframe').value=b.dataset.tf;$('timeframe').dispatchEvent(new Event('change'))});
+$('analyse').onclick=()=>{render();logAlert('Analyse manuelle lancée : '+currentSymbol+' · '+tfNames[selectedTf])};
+$('notify').onclick=async()=>{if(!('Notification'in window)){alert('Notifications non prises en charge par ce navigateur.');return}let p=await Notification.requestPermission();alert(p==='granted'?'Notifications activées pendant que la page fonctionne.':'Autorisation non accordée.')};
+connect();
+})();
+</script></body></html>
