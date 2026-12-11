@@ -15,12 +15,12 @@ h1{font-size:18px;margin:0}small,.muted{color:var(--muted)}main{max-width:1100px
 select,button{background:#1a2940;color:#fff;border:1px solid #344966;border-radius:9px;padding:11px;font:inherit;min-width:0}
 button{cursor:pointer}button.primary{background:#176b51;border-color:#238e6b}
 .status{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--muted)}.dot{width:8px;height:8px;border-radius:50%;background:#e0a43a}.dot.on{background:var(--green)}
-#chart{height:340px;width:100%}.tfrow{display:flex;gap:6px;overflow:auto;margin:10px 0}.tfrow button{padding:8px 12px;white-space:nowrap}.tfrow button.active{border-color:var(--blue);background:#203b5c}
+#chart{height:420px;width:100%;min-width:0;overflow:hidden;touch-action:pan-y}.tfrow{display:flex;gap:6px;overflow:auto;margin:10px 0}.tfrow button{padding:8px 12px;white-space:nowrap}.tfrow button.active{border-color:var(--blue);background:#203b5c}
 .cards{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.metric{background:#0d1726;border-radius:10px;padding:10px}.metric b{display:block;margin-top:5px}
 .signal{border-left:3px solid var(--blue);padding:9px 11px;background:#0d1726;border-radius:8px;margin-top:8px}.signal.buy{border-color:var(--green)}.signal.sell{border-color:var(--red)}
 .actions{display:flex;gap:8px;flex-wrap:wrap}.actions button{flex:1}
 footer{padding:0 14px 22px;max-width:1100px;margin:auto;color:var(--muted);font-size:12px;line-height:1.5}
-@media(min-width:760px){.controls{grid-template-columns:2fr 1fr 1fr 1fr}.cards{grid-template-columns:repeat(4,1fr)}#chart{height:470px}}
+@media(min-width:760px){.controls{grid-template-columns:2fr 1fr 1fr 1fr}.cards{grid-template-columns:repeat(4,1fr)}#chart{height:560px}}
 </style></head>
 <body>
 <header><div><h1>DERIV AI ANALYST</h1><small>Price Action · SMC · Multi-timeframe</small></div><div class="status"><span id="dot" class="dot"></span><span id="status">Déconnecté</span></div></header>
@@ -36,7 +36,7 @@ footer{padding:0 14px 22px;max-width:1100px;margin:auto;color:var(--muted);font-
   <button data-tf="60">M1</button><button data-tf="300" class="active">M5</button><button data-tf="900">M15</button><button data-tf="1800">M30</button><button data-tf="3600">H1</button><button data-tf="14400">H4</button>
  </div>
  <div id="chart"></div>
- <small id="priceLine">Prix : — · Dernière mise à jour : —</small>
+ <small id="priceLine">Prix : — · Dernière mise à jour : —</small><br><small>Astuce : pince avec deux doigts pour zoomer, fais glisser le graphique pour parcourir les chandeliers.</small>
 </section>
 <section class="panel">
  <h3 style="margin:0 0 10px">Analyse technique automatique</h3>
@@ -73,12 +73,12 @@ const symbolsFallback=[
  ['1HZ10V','Volatility 10 (1s)'],['1HZ25V','Volatility 25 (1s)'],['1HZ50V','Volatility 50 (1s)'],['1HZ75V','Volatility 75 (1s)'],['1HZ100V','Volatility 100 (1s)']
 ];
 const tfNames={60:'M1',300:'M5',900:'M15',1800:'M30',3600:'H1',14400:'H4'};
-let ws=null, candles1m=[], tickSub=null, currentSymbol='R_100', selectedTf=300, chart,series,lastSignal='';
+let ws=null, candles1m=[], tickSub=null, currentSymbol='R_100', selectedTf=300, chart,series,lastSignal='', initialRangeSet=false;
 const chartEl=$('chart');
 if(window.LightweightCharts){
- chart=LightweightCharts.createChart(chartEl,{layout:{background:{type:'solid',color:'#121d2e'},textColor:'#c9d7e8'},grid:{vertLines:{color:'#1c2b40'},horzLines:{color:'#1c2b40'}},rightPriceScale:{borderColor:'#344966'},timeScale:{borderColor:'#344966',timeVisible:true,secondsVisible:false},width:chartEl.clientWidth,height:340});
+ chart=LightweightCharts.createChart(chartEl,{width:chartEl.clientWidth,height:chartEl.clientHeight,layout:{background:{type:'solid',color:'#121d2e'},textColor:'#c9d7e8'},grid:{vertLines:{color:'#1c2b40'},horzLines:{color:'#1c2b40'}},rightPriceScale:{borderColor:'#344966',autoScale:true,scaleMargins:{top:0.12,bottom:0.12}},timeScale:{borderColor:'#344966',timeVisible:true,secondsVisible:false,barSpacing:10,minBarSpacing:4,rightOffset:8,fixLeftEdge:false,lockVisibleTimeRangeOnResize:true},handleScroll:{mouseWheel:true,pressedMouseMove:true,horzTouchDrag:true,vertTouchDrag:false},handleScale:{mouseWheel:true,pinch:true,axisPressedMouseMove:true}});
  series=chart.addSeries(LightweightCharts.CandlestickSeries,{upColor:'#28c78a',downColor:'#ff647c',borderUpColor:'#28c78a',borderDownColor:'#ff647c',wickUpColor:'#28c78a',wickDownColor:'#ff647c'});
- new ResizeObserver(()=>chart.applyOptions({width:chartEl.clientWidth})).observe(chartEl);
+ new ResizeObserver(()=>chart.applyOptions({width:chartEl.clientWidth,height:chartEl.clientHeight})).observe(chartEl);
 }
 function status(ok,msg){$('dot').className='dot'+(ok?' on':'');$('status').textContent=msg}
 function send(obj){if(ws&&ws.readyState===1)ws.send(JSON.stringify(obj))}
@@ -159,7 +159,14 @@ function analyze(data){
 }
 function render(){
  if(!candles1m.length)return;
- const data=aggregate(selectedTf);if(series){series.setData(data);if(data.length)chart.timeScale().fitContent();}
+ const data=aggregate(selectedTf);if(series){
+   series.setData(data);
+   if(data.length&&!initialRangeSet){
+    const from=Math.max(0,data.length-90);
+    chart.timeScale().setVisibleLogicalRange({from,to:data.length+8});
+    initialRangeSet=true;
+   }
+  }
  const a=analyze(data);
  $('structure').textContent=a.structure;$('sHigh').textContent=a.high??'—';$('sLow').textContent=a.low??'—';$('breakout').textContent=a.br;
  $('analysis').textContent='Biais '+a.bias+'. '+a.note;
@@ -173,7 +180,7 @@ function render(){
 $('connect').onclick=connect;
 $('refresh').onclick=loadHistory;
 $('symbol').onchange=()=>{currentSymbol=$('symbol').value;lastSignal='';loadHistory()};
-$('timeframe').onchange=()=>{selectedTf=Number($('timeframe').value);document.querySelectorAll('#quickTf button').forEach(b=>b.classList.toggle('active',Number(b.dataset.tf)===selectedTf));render()};
+$('timeframe').onchange=()=>{selectedTf=Number($('timeframe').value);initialRangeSet=false;document.querySelectorAll('#quickTf button').forEach(b=>b.classList.toggle('active',Number(b.dataset.tf)===selectedTf));render()};
 document.querySelectorAll('#quickTf button').forEach(b=>b.onclick=()=>{$('timeframe').value=b.dataset.tf;$('timeframe').dispatchEvent(new Event('change'))});
 $('analyse').onclick=()=>{render();logAlert('Analyse manuelle lancée : '+currentSymbol+' · '+tfNames[selectedTf])};
 $('notify').onclick=async()=>{if(!('Notification'in window)){alert('Notifications non prises en charge par ce navigateur.');return}let p=await Notification.requestPermission();alert(p==='granted'?'Notifications activées pendant que la page fonctionne.':'Autorisation non accordée.')};
